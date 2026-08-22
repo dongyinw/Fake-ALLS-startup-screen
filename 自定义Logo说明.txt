@@ -1,0 +1,9 @@
+﻿当前版本已经把启动画面的顶部 Logo 改为同目录下的 logo.png。
+
+默认文件：logo.png
+配置项：config.json -> logoPath
+
+后续如果你要再换 Logo：
+1. 准备一张 PNG 图片（建议透明背景）
+2. 覆盖当前目录下的 logo.png
+3. 重新运行 Start-ALLSBoot.bat

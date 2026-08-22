@@ -1,0 +1,16 @@
+﻿{
+  "batPath": "",
+  "batWorkingDirectory": "",
+  "initialDelayMs": 1800,
+  "successHoldMs": 0,
+  "batTimeoutSeconds": 0,
+  "requireBatSuccess": true,
+  "allowEscExit": true,
+  "allowAltF4": false,
+  "topMost": true,
+  "showCursor": false,
+  "logDirectory": ".\\logs",
+  "launchHoldMs": 18200,
+  "contentOffsetY": 420,
+  "logoPath": "./logo.png"
+}

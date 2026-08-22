@@ -1,0 +1,54 @@
+﻿ALLS HX2 启动器
+
+【显示型号】
+ALLS HX2
+
+【启动器放置位置】
+整个文件夹可以放在任何盘符、任何目录，例如：
+
+E:\ALLS_HX2\
+F:\Launcher\
+C:\ALLSBoot\
+
+不需要和游戏放在同一个盘。
+
+【后台实际执行】
+D:\SDEZ165\Package\startupdate.bat
+
+工作目录：
+D:\SDEZ165\Package
+
+config.json 已经预设好，不需要再修改路径。
+
+【正常启动】
+双击：
+Start-ALLSBoot.bat
+
+【如果没有出现界面】
+双击：
+Start-ALLSBoot-DEBUG.bat
+
+这个版本不会隐藏 PowerShell，因此可以直接看到 WPF/XAML/脚本错误。
+把报错内容截图即可继续排查。
+
+【只测试你的更新 BAT】
+双击：
+Test-Target-BAT.bat
+
+如果这个也失败，说明问题在：
+D:\SDEZ165\Package\startupdate.bat
+
+如果这个成功、但 Start-ALLSBoot-DEBUG.bat 失败，
+说明问题在 ALLS 启动界面本身。
+
+【重要】
+startupdate.bat 最后最好返回退出码：
+
+成功：
+exit /b 0
+
+失败：
+exit /b 1
+
+如果 startupdate.bat 本身需要长期挂着不退出，
+ALLS 界面就会一直显示“正在启动”。
