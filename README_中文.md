@@ -9,13 +9,16 @@
    - 纯白背景 `#FFFFFF` + 真实 ALLS 网络拓扑 Logo (`resources\logo.png`) + 原版动态加载动画 (`resources\logomode_load.gif`)。
    - 标准 `STEP 1` → `STEP 4` → `STEP 21` → `STEP 30` 阶段切换，异常时显示红橙呼吸闪烁 `ERROR 0010`。
    - 内置 **`F2` 系统菜单**，可直接在界面内修改模式、缩放、偏移、脚本路径与进程检测，并支持**一键开启/关闭开机自启**及**机台模式设置**（隐藏任务栏、隐藏桌面图标、替换默认 Shell、EmbeddedLogon 登录界面隐藏），修改前自动备份并生成独立恢复脚本 `restore-cabinet-mode.cmd`。
-3. **同目录 `startupdate.bat` 状态监测 & 实时更新进度**：
-   - 将 `ALLSBoot.exe`、`config.json`、`resources\` 直接放入游戏根目录（例如 `D:\SDEZ170\`），默认启动同目录下的 `.\startupdate.bat`。
-   - 实时捕获 `startupdate.bat` / `UPDATE.ps1` 的标准输出（自动兼容 GBK/CP936 与 UTF-8，无中文乱码），将连接、重连、更新包、下载、解压、部署、推送等进度实时打印到 **`StatusText.Text`**。
-   - **支持 Windows BITS 实时下载进度追踪**：当 `UPDATE.ps1` 使用 `Start-BitsTransfer` 下载资源包时，自动读取后台 BITS 任务进度，在 `StatusText.Text` 中实时显示百分比、已下载/总大小及网速（如 `正在下载 A001: 42% (112.0/268.0 MB, 15.5 MB/s)`）。
-4. **`sinmai.exe` 进程与窗口就绪判定**：
-   - 当跳过更新（未授权/离线/黑名单/资源已是最新）或更新完成启动游戏后，**不会立即关闭 ALLS 画面**。
-   - 持续检测目标游戏进程 `sinmai.exe` 是否已启动且主窗口就绪（避免提前退出闪现 Windows 桌面），确认运行后再延迟 `exitDelayMs` 平滑关闭 HX2 画面。
+3. **双启动模式：支持有更新脚本（`startupdate.bat`）与无更新脚本（`start.bat` / `test.bat`）**：
+   - **`auto`（默认自动识别）**：脚本文件名含 `update`（如 `startupdate.bat`）自动走**更新脚本模式**；不含 `update`（如 `start.bat`、`test.bat`、`.exe`）自动走**直接启动模式**。也可在 `F2` 菜单或 `config.json` 中手动切换 `"direct"` / `"updater"`，或直接运行 `Start-DirectMode.bat` / 复制 `config.direct.example.json` 为 `config.json`。
+   - **直接启动模式（无更新脚本，适配音击 `start.bat` / 中二 `start.bat` / 舞萌 `test.bat`）**：
+     - 完整走原版 ALLS 分阶段启动流程：`STEP 1`（启动中）→ `STEP 4`（网络设置中）→ `STEP 21`（游戏程序准备中）→ 启动 `start.bat` → `STEP 30`（稍后启动游戏程序）。
+     - 使用独立 Shell 启动（不重定向 stdin/stdout 管道），彻底避免 `inject` / `mu3hook` / `amdaemon` / `pause` 因管道缓冲或关闭导致的挂起或退出异常。
+   - **更新脚本模式（`startupdate.bat` + `UPDATE.ps1`）**：
+     - 实时捕获标准输出（自动兼容 GBK/CP936 与 UTF-8，无中文乱码）并追踪 Windows BITS 下载进度，直接打印到 **`StatusText.Text`**。
+4. **多游戏进程与窗口标题智能检测**：
+   - `gameProcessName` 支持逗号分隔多个进程名，默认预设 **`sinmai.exe,mu3.exe,chusanApp.exe`**（开箱即用适配舞萌 `sinmai.exe`、音击 `mu3.exe`、中二 `chusanApp.exe`）。
+   - 同时支持配置 **`gameWindowTitle`**（例如音击窗口标题 `Otoge`），并内置窗口标题回退匹配（即使填了窗口名也能准确识别游戏进程与主窗口），确认就绪后延迟 `exitDelayMs` 平滑关闭 ALLS 画面。
 5. **单屏 / 双屏 / 自动适配模式**：
    - `auto`（默认）：检测到 2 块及以上显示器，或单块 2160×1920 拼接/Surround 分辨率时自动启用双屏模式；否则自动启用单屏模式。
    - `single`：单屏居中模式（适配普通横屏 PC、单屏竖屏、掌机/手台，可按 `F2` 切换显示器）。
@@ -37,6 +40,7 @@
 | 直接双击 `ALLSBoot.exe` | 按 `config.json` 的 `displayMode` 启动（默认 `auto` 自动识别单/双屏） |
 | `Start-SingleScreen.bat` | 强制以**单屏模式**启动（`ALLSBoot.exe --mode single`） |
 | `Start-DualScreen.bat` | 强制以**双屏模式**启动（`ALLSBoot.exe --mode dual`） |
+| `Start-DirectMode.bat` | 强制以**无更新脚本直接启动模式**启动（`ALLSBoot.exe --direct`，适配 `start.bat`） |
 | `Open-Settings.bat` | 直接打开 `F2` 系统菜单进行可视化配置（`ALLSBoot.exe --menu`） |
 | `Install-Autostart.bat` | 右键以管理员身份运行，将 `ALLSBoot.exe` 注册为开机自启任务 |
 | `Remove-Autostart.bat` | 移除开机自启任务 |

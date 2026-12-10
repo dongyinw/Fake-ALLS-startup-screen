@@ -35,6 +35,8 @@ namespace AllsBootLauncher
         {
             PausedInMenu,
             Initial,
+            DirectStep4,
+            DirectStep21,
             RunningBat,
             WaitingForGame,
             ClosingDelay,
@@ -89,6 +91,7 @@ namespace AllsBootLauncher
 
         // Menu controls
         private TextBox tbPlatform;
+        private ComboBox cbLaunchMode;
         private ComboBox cbDisplayMode;
         private ComboBox cbLanguage;
         private TextBox tbSingleScale;
@@ -97,6 +100,7 @@ namespace AllsBootLauncher
         private TextBox tbDualOffsetY;
         private TextBox tbBatPath;
         private TextBox tbGameProcess;
+        private TextBox tbGameWindowTitle;
         private TextBox tbExitDelayMs;
         private CheckBox chkWaitGame;
         private CheckBox chkWaitWindow;
@@ -134,7 +138,7 @@ namespace AllsBootLauncher
         private string currentDetailText = string.Empty;
         private bool currentIsError;
 
-        internal AllsBootWindow(string configPath, string modeOverride, bool openMenuOnStart)
+        internal AllsBootWindow(string configPath, string modeOverride, string launchModeOverride, bool openMenuOnStart)
         {
             this.configPath = configPath;
             this.baseDir = Path.GetDirectoryName(configPath) ?? AppDomain.CurrentDomain.BaseDirectory;
@@ -146,6 +150,10 @@ namespace AllsBootLauncher
             if (!string.IsNullOrWhiteSpace(modeOverride))
             {
                 config.displayMode = BootConfig.NormalizeDisplayMode(modeOverride);
+            }
+            if (!string.IsNullOrWhiteSpace(launchModeOverride))
+            {
+                config.launchMode = BootConfig.NormalizeLaunchMode(launchModeOverride);
             }
 
             InitLogging();
@@ -708,7 +716,23 @@ namespace AllsBootLauncher
                     case BootPhase.Initial:
                         if ((DateTime.UtcNow - phaseStartedAt).TotalMilliseconds >= config.initialDelayMs)
                         {
-                            StartTargetBat();
+                            BeginLaunchSequence();
+                        }
+                        break;
+
+                    case BootPhase.DirectStep4:
+                        if ((DateTime.UtcNow - phaseStartedAt).TotalMilliseconds >= config.step4DelayMs)
+                        {
+                            phase = BootPhase.DirectStep21;
+                            phaseStartedAt = DateTime.UtcNow;
+                            SetDisplayState("STEP 21", Tr("step21"), string.Empty, false);
+                        }
+                        break;
+
+                    case BootPhase.DirectStep21:
+                        if ((DateTime.UtcNow - phaseStartedAt).TotalMilliseconds >= config.step21DelayMs)
+                        {
+                            StartDirectTarget();
                         }
                         break;
 
@@ -737,8 +761,111 @@ namespace AllsBootLauncher
         }
 
         // ============================================================
-        // BAT Launching, Real-Time Progress, BITS & Process Detection
+        // BAT Launching (Updater Mode + Direct Mode), BITS & Process Detection
         // ============================================================
+        private void BeginLaunchSequence()
+        {
+            string batFile = BootConfig.ResolveRelativePath(config.batPath, baseDir);
+            if (string.IsNullOrEmpty(batFile) || !File.Exists(batFile))
+            {
+                ShowError(Tr("batNotFound"), "找不到启动脚本：" + (batFile ?? config.batPath));
+                return;
+            }
+
+            if (config.IsDirectModeResolved(batFile))
+            {
+                WriteLog("Launch mode resolved: DIRECT (no updater, staged ALLS boot) -> " + batFile);
+                if (config.step4DelayMs > 0)
+                {
+                    phase = BootPhase.DirectStep4;
+                    phaseStartedAt = DateTime.UtcNow;
+                    SetDisplayState("STEP 4", Tr("step04"), string.Empty, false);
+                }
+                else if (config.step21DelayMs > 0)
+                {
+                    phase = BootPhase.DirectStep21;
+                    phaseStartedAt = DateTime.UtcNow;
+                    SetDisplayState("STEP 21", Tr("step21"), string.Empty, false);
+                }
+                else
+                {
+                    StartDirectTarget();
+                }
+            }
+            else
+            {
+                WriteLog("Launch mode resolved: UPDATER (live stdout + BITS progress) -> " + batFile);
+                StartTargetBat();
+            }
+        }
+
+        private void StartDirectTarget()
+        {
+            string targetFile = BootConfig.ResolveRelativePath(config.batPath, baseDir);
+            if (string.IsNullOrEmpty(targetFile) || !File.Exists(targetFile))
+            {
+                ShowError(Tr("batNotFound"), "找不到启动脚本：" + (targetFile ?? config.batPath));
+                return;
+            }
+
+            string workDir = string.IsNullOrWhiteSpace(config.batWorkingDirectory)
+                ? (Path.GetDirectoryName(targetFile) ?? baseDir)
+                : BootConfig.ResolveRelativePath(config.batWorkingDirectory, baseDir);
+
+            if (!Directory.Exists(workDir))
+            {
+                workDir = Path.GetDirectoryName(targetFile) ?? baseDir;
+            }
+
+            preExistingGamePids = GetRunningGamePids();
+            gameProcessFirstSeenAt = null;
+            batExitLogged = false;
+            batExitCode = 0;
+
+            WriteLog("Launching target directly (UseShellExecute=true, no pipe redirection): " + targetFile);
+            WriteLog("Working directory: " + workDir);
+            WriteLog("Game detection target: process=\"" + config.gameProcessName + "\", windowTitle=\"" + config.gameWindowTitle +
+                "\" (waitForGameProcess=" + config.waitForGameProcess + ", waitForGameWindow=" + config.waitForGameWindow + ")");
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = targetFile,
+                    WorkingDirectory = workDir,
+                    UseShellExecute = true,
+                    WindowStyle = config.hideDirectWindow ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Minimized
+                };
+
+                var proc = Process.Start(psi);
+                batProcess = proc;
+                if (proc != null)
+                {
+                    WriteLog("Direct target started. PID=" + proc.Id);
+                }
+                else
+                {
+                    WriteLog("Direct target launched via shell.");
+                }
+
+                bool hasDetectionTarget = config.waitForGameProcess &&
+                    (config.GetNormalizedGameProcessNames().Length > 0 || !string.IsNullOrWhiteSpace(config.gameWindowTitle));
+
+                if (hasDetectionTarget)
+                {
+                    TransitionToWaitingForGame();
+                }
+                else
+                {
+                    TransitionToClosingDelay();
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowError(Tr("launchFailed"), "无法启动目标程序：" + ex.Message);
+            }
+        }
+
         private void StartTargetBat()
         {
             string batFile = BootConfig.ResolveRelativePath(config.batPath, baseDir);
@@ -993,7 +1120,9 @@ namespace AllsBootLauncher
                 }
 
                 // BAT finished normally (e.g. skipped update or finished update and launched test.bat)
-                if (config.waitForGameProcess && !string.IsNullOrWhiteSpace(config.GetNormalizedGameProcessName()))
+                bool hasDetectionTarget = config.waitForGameProcess &&
+                    (config.GetNormalizedGameProcessNames().Length > 0 || !string.IsNullOrWhiteSpace(config.gameWindowTitle));
+                if (hasDetectionTarget)
                 {
                     TransitionToWaitingForGame();
                 }
@@ -1038,21 +1167,32 @@ namespace AllsBootLauncher
             if (phase == BootPhase.WaitingForGame || phase == BootPhase.ClosingDelay) return;
             phase = BootPhase.WaitingForGame;
             phaseStartedAt = DateTime.UtcNow;
-            string procDisplay = string.IsNullOrWhiteSpace(config.gameProcessName) ? "sinmai.exe" : config.gameProcessName;
-            WriteLog("Transitioned to WaitingForGame (target=" + procDisplay + ").");
+            WriteLog("Transitioned to WaitingForGame (target=\"" + DescribeDetectionTarget() + "\").");
             SetDisplayState("STEP 30", Tr("step30"), string.Empty, false);
+        }
+
+        private string DescribeDetectionTarget()
+        {
+            if (!string.IsNullOrWhiteSpace(config.gameProcessName) && !string.IsNullOrWhiteSpace(config.gameWindowTitle))
+                return config.gameProcessName + " / " + config.gameWindowTitle;
+            if (!string.IsNullOrWhiteSpace(config.gameProcessName))
+                return config.gameProcessName;
+            if (!string.IsNullOrWhiteSpace(config.gameWindowTitle))
+                return "窗口:" + config.gameWindowTitle;
+            return "sinmai.exe";
         }
 
         private void TickWaitingForGame()
         {
-            string targetName = config.GetNormalizedGameProcessName();
-            if (string.IsNullOrWhiteSpace(targetName))
+            string[] targetNames = config.GetNormalizedGameProcessNames();
+            string targetTitle = (config.gameWindowTitle ?? string.Empty).Trim();
+            if (targetNames.Length == 0 && targetTitle.Length == 0)
             {
                 TransitionToClosingDelay();
                 return;
             }
 
-            Process matchedProc = FindGameProcess(targetName);
+            Process matchedProc = FindGameProcess(targetNames, targetTitle);
             if (matchedProc != null)
             {
                 try
@@ -1074,8 +1214,8 @@ namespace AllsBootLauncher
                             if (matchedProc.MainWindowHandle != IntPtr.Zero)
                             {
                                 windowTitle = matchedProc.MainWindowTitle ?? string.Empty;
-                                if (string.IsNullOrWhiteSpace(config.gameWindowTitle) ||
-                                    windowTitle.IndexOf(config.gameWindowTitle, StringComparison.OrdinalIgnoreCase) >= 0)
+                                if (string.IsNullOrWhiteSpace(targetTitle) ||
+                                    windowTitle.IndexOf(targetTitle, StringComparison.OrdinalIgnoreCase) >= 0)
                                 {
                                     ready = true;
                                 }
@@ -1083,7 +1223,7 @@ namespace AllsBootLauncher
                         }
                         catch { }
 
-                        // Safety fallback: if sinmai.exe is running for N seconds without exposing MainWindowHandle, still proceed
+                        // Safety fallback: if game process is running for N seconds without exposing MainWindowHandle, still proceed
                         if (!ready && config.gameWindowFallbackSeconds > 0 &&
                             (DateTime.UtcNow - gameProcessFirstSeenAt.Value).TotalSeconds >= config.gameWindowFallbackSeconds)
                         {
@@ -1107,12 +1247,10 @@ namespace AllsBootLauncher
             }
             else
             {
-                // Update status hint if waiting more than 4 seconds for sinmai.exe
                 double waitSec = (DateTime.UtcNow - phaseStartedAt).TotalSeconds;
-                if (waitSec >= 4.0 && config.showUpdateProgress)
+                if (waitSec >= 4.0 && config.showUpdateProgress && !config.IsDirectModeResolved(config.batPath))
                 {
-                    string procDisplay = string.IsNullOrWhiteSpace(config.gameProcessName) ? "sinmai.exe" : config.gameProcessName;
-                    string waitingText = Tr("waitingGamePrefix") + " (" + procDisplay + ")";
+                    string waitingText = Tr("waitingGamePrefix") + " (" + DescribeDetectionTarget() + ")";
                     if (!string.Equals(currentStatusText, waitingText, StringComparison.Ordinal))
                     {
                         SetDisplayState("STEP 30", waitingText, string.Empty, false);
@@ -1121,9 +1259,8 @@ namespace AllsBootLauncher
 
                 if (config.gameStartTimeoutSeconds > 0 && waitSec >= config.gameStartTimeoutSeconds)
                 {
-                    string procDisplay = string.IsNullOrWhiteSpace(config.gameProcessName) ? "sinmai.exe" : config.gameProcessName;
                     ShowError(Tr("gameTimeout"),
-                        "等待 " + config.gameStartTimeoutSeconds + " 秒后仍未检测到 " + procDisplay + " 运行，请检查启动脚本与游戏目录。");
+                        "等待 " + config.gameStartTimeoutSeconds + " 秒后仍未检测到 " + DescribeDetectionTarget() + " 运行，请检查启动脚本、进程名或窗口标题。");
                 }
             }
         }
@@ -1140,94 +1277,156 @@ namespace AllsBootLauncher
         private HashSet<int> GetRunningGamePids()
         {
             var set = new HashSet<int>();
-            string targetName = config.GetNormalizedGameProcessName();
-            if (string.IsNullOrWhiteSpace(targetName)) return set;
-            try
+            string[] targetNames = config.GetNormalizedGameProcessNames();
+            foreach (var targetName in targetNames)
             {
-                foreach (var p in Process.GetProcessesByName(targetName))
+                try
                 {
-                    try { set.Add(p.Id); }
-                    finally { p.Dispose(); }
+                    foreach (var p in Process.GetProcessesByName(targetName))
+                    {
+                        try { set.Add(p.Id); }
+                        finally { p.Dispose(); }
+                    }
                 }
+                catch { }
             }
-            catch { }
             return set;
         }
 
         private bool HasNewGameProcessStarted()
         {
-            string targetName = config.GetNormalizedGameProcessName();
-            if (string.IsNullOrWhiteSpace(targetName)) return false;
-            try
+            string[] targetNames = config.GetNormalizedGameProcessNames();
+            foreach (var targetName in targetNames)
             {
-                foreach (var p in Process.GetProcessesByName(targetName))
+                try
                 {
-                    try
+                    foreach (var p in Process.GetProcessesByName(targetName))
                     {
-                        if (!preExistingGamePids.Contains(p.Id))
+                        try
                         {
-                            return true;
+                            if (!preExistingGamePids.Contains(p.Id))
+                            {
+                                return true;
+                            }
                         }
+                        finally { p.Dispose(); }
                     }
-                    finally { p.Dispose(); }
                 }
+                catch { }
             }
-            catch { }
             return false;
         }
 
         private bool IsTargetGameRunning(bool onlyNew)
         {
-            string targetName = config.GetNormalizedGameProcessName();
-            if (string.IsNullOrWhiteSpace(targetName)) return false;
-            try
+            string[] targetNames = config.GetNormalizedGameProcessNames();
+            foreach (var targetName in targetNames)
             {
-                foreach (var p in Process.GetProcessesByName(targetName))
+                try
                 {
-                    try
+                    foreach (var p in Process.GetProcessesByName(targetName))
                     {
-                        if (!onlyNew || !preExistingGamePids.Contains(p.Id)) return true;
+                        try
+                        {
+                            if (!onlyNew || !preExistingGamePids.Contains(p.Id)) return true;
+                        }
+                        finally { p.Dispose(); }
                     }
-                    finally { p.Dispose(); }
                 }
+                catch { }
             }
-            catch { }
             return false;
         }
 
-        private Process FindGameProcess(string targetName)
+        private static bool IsIgnoredSystemProcess(string procName)
+        {
+            if (string.IsNullOrWhiteSpace(procName)) return true;
+            return string.Equals(procName, "ALLSBoot", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(procName, "cmd", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(procName, "conhost", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(procName, "powershell", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(procName, "explorer", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private Process FindGameProcess(string[] targetNames, string targetTitle)
         {
             Process fallback = null;
-            try
+
+            // 1) Match by configured process name(s) (e.g. sinmai, mu3, chusanApp)
+            if (targetNames != null && targetNames.Length > 0)
             {
-                var procs = Process.GetProcessesByName(targetName);
-                foreach (var p in procs)
+                foreach (var targetName in targetNames)
                 {
                     try
                     {
-                        if (!preExistingGamePids.Contains(p.Id))
+                        foreach (var p in Process.GetProcessesByName(targetName))
                         {
-                            // Prefer newly spawned game process
-                            if (fallback != null) { fallback.Dispose(); fallback = null; }
-                            return p;
-                        }
-                        if (fallback == null)
-                        {
-                            fallback = p;
-                        }
-                        else
-                        {
-                            p.Dispose();
+                            try
+                            {
+                                if (!preExistingGamePids.Contains(p.Id))
+                                {
+                                    if (fallback != null) { fallback.Dispose(); fallback = null; }
+                                    return p;
+                                }
+                                if (fallback == null) fallback = p;
+                                else p.Dispose();
+                            }
+                            catch { p.Dispose(); }
                         }
                     }
-                    catch
+                    catch { }
+                }
+                if (fallback != null) return fallback;
+            }
+
+            // 2) Match by explicit window title OR fallback window-title match (e.g. user wrote "otoge.exe" for ONGEKI whose window is "Otoge" in mu3.exe)
+            var titleHints = new List<string>();
+            if (!string.IsNullOrWhiteSpace(targetTitle))
+            {
+                titleHints.Add(targetTitle);
+            }
+            else if (targetNames != null)
+            {
+                foreach (var n in targetNames)
+                {
+                    if (!string.IsNullOrWhiteSpace(n) && n.Length >= 3) titleHints.Add(n);
+                }
+            }
+
+            if (titleHints.Count == 0) return null;
+
+            int myPid = Process.GetCurrentProcess().Id;
+            try
+            {
+                foreach (var p in Process.GetProcesses())
+                {
+                    bool keep = false;
+                    try
                     {
-                        p.Dispose();
+                        if (p.Id == myPid || IsIgnoredSystemProcess(p.ProcessName)) continue;
+                        if (p.MainWindowHandle == IntPtr.Zero) continue;
+                        string title = p.MainWindowTitle ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(title)) continue;
+
+                        foreach (var hint in titleHints)
+                        {
+                            if (title.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                keep = true;
+                                return p;
+                            }
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        if (!keep) p.Dispose();
                     }
                 }
             }
             catch { }
-            return fallback;
+
+            return null;
         }
 
         // ============================================================
@@ -1489,6 +1688,11 @@ namespace AllsBootLauncher
             cardGrid.Children.Add(scroll);
 
             tbPlatform = MakeField();
+            cbLaunchMode = MakeCombo();
+            cbLaunchMode.Items.Add(new ComboBoxItem { Tag = "auto", Content = "自动识别（含 update 走更新模式，start.bat 等直接启动）" });
+            cbLaunchMode.Items.Add(new ComboBoxItem { Tag = "direct", Content = "直接启动模式（无更新脚本，适配 start.bat / test.bat / exe）" });
+            cbLaunchMode.Items.Add(new ComboBoxItem { Tag = "updater", Content = "更新脚本模式（适配 startupdate.bat，实时打印更新进度）" });
+
             cbDisplayMode = MakeCombo();
             cbDisplayMode.Items.Add(new ComboBoxItem { Tag = "auto", Content = "自动识别 (Auto)" });
             cbDisplayMode.Items.Add(new ComboBoxItem { Tag = "single", Content = "单屏模式 (Single)" });
@@ -1505,6 +1709,7 @@ namespace AllsBootLauncher
             tbDualOffsetY = MakeField();
             tbBatPath = MakeField();
             tbGameProcess = MakeField();
+            tbGameWindowTitle = MakeField();
             tbExitDelayMs = MakeField();
 
             chkWaitGame = MakeCheck("启动后检测游戏进程运行才关闭 ALLS 画面 (sinmai.exe)");
@@ -1512,6 +1717,7 @@ namespace AllsBootLauncher
             chkShowProgress = MakeCheck("在 StatusText 实时显示 startupdate.bat 更新与下载进度");
 
             AddMenuRow(formStack, "基板型号 (platformName)", tbPlatform);
+            AddMenuRow(formStack, "启动模式 (launchMode：有/无更新脚本切换)", cbLaunchMode);
             AddMenuRow(formStack, "运行显示模式 (displayMode)", cbDisplayMode);
 
             var switchDisplayBtn = MakeMenuButton("切换单屏显示器 (Switch Display)", "#30383E");
@@ -1554,9 +1760,11 @@ namespace AllsBootLauncher
             AddMenuBrowseRow(formStack, "启动 / 更新脚本路径 (batPath)", tbBatPath);
 
             var gameGrid = new UniformGrid { Columns = 2 };
-            gameGrid.Children.Add(MakeLabeledBox("检测的游戏进程名 (gameProcessName)", tbGameProcess, new Thickness(0, 0, 6, 0)));
-            gameGrid.Children.Add(MakeLabeledBox("就绪后关闭延迟 (ms)", tbExitDelayMs, new Thickness(6, 0, 0, 0)));
+            gameGrid.Children.Add(MakeLabeledBox("检测的游戏进程名 (逗号分隔，如 sinmai.exe,mu3.exe)", tbGameProcess, new Thickness(0, 0, 6, 0)));
+            gameGrid.Children.Add(MakeLabeledBox("检测窗口标题 (可选，如 Otoge)", tbGameWindowTitle, new Thickness(6, 0, 0, 0)));
             formStack.Children.Add(gameGrid);
+
+            AddMenuRow(formStack, "游戏就绪后关闭延迟 (exitDelayMs，毫秒)", tbExitDelayMs);
 
             formStack.Children.Add(chkWaitGame);
             formStack.Children.Add(chkWaitWindow);
@@ -1621,6 +1829,7 @@ namespace AllsBootLauncher
         private void OpenSystemMenu()
         {
             tbPlatform.Text = config.platformName;
+            SelectComboTag(cbLaunchMode, config.launchMode);
             SelectComboTag(cbDisplayMode, config.displayMode);
             SelectComboTag(cbLanguage, config.language);
             tbSingleScale.Text = config.uiScalePercent.ToString(CultureInfo.InvariantCulture);
@@ -1629,6 +1838,7 @@ namespace AllsBootLauncher
             tbDualOffsetY.Text = config.dualScreenContentOffsetY.ToString("0.##", CultureInfo.InvariantCulture);
             tbBatPath.Text = config.batPath;
             tbGameProcess.Text = config.gameProcessName;
+            tbGameWindowTitle.Text = config.gameWindowTitle;
             tbExitDelayMs.Text = config.exitDelayMs.ToString(CultureInfo.InvariantCulture);
             chkWaitGame.IsChecked = config.waitForGameProcess;
             chkWaitWindow.IsChecked = config.waitForGameWindow;
@@ -1655,6 +1865,7 @@ namespace AllsBootLauncher
             try
             {
                 config.platformName = string.IsNullOrWhiteSpace(tbPlatform.Text) ? "ALLS HX2" : tbPlatform.Text.Trim();
+                config.launchMode = GetComboTag(cbLaunchMode, "auto");
                 config.displayMode = GetComboTag(cbDisplayMode, "auto");
                 config.language = GetComboTag(cbLanguage, "zh-CN");
 
@@ -1670,6 +1881,7 @@ namespace AllsBootLauncher
 
                 config.batPath = string.IsNullOrWhiteSpace(tbBatPath.Text) ? ".\\startupdate.bat" : tbBatPath.Text.Trim();
                 config.gameProcessName = (tbGameProcess.Text ?? string.Empty).Trim();
+                config.gameWindowTitle = (tbGameWindowTitle.Text ?? string.Empty).Trim();
                 config.waitForGameProcess = chkWaitGame.IsChecked == true;
                 config.waitForGameWindow = chkWaitWindow.IsChecked == true;
                 config.showUpdateProgress = chkShowProgress.IsChecked == true;
@@ -2107,6 +2319,8 @@ namespace AllsBootLauncher
             switch (key)
             {
                 case "step01": return L("启动中", "Boot", "起動しています");
+                case "step04": return L("网络设置中", "Setup For Network", "ネットワークの設定をしています");
+                case "step21": return L("游戏程序准备中", "Mount Game Program", "ゲームプログラムの起動準備中です");
                 case "checkingUpdate": return L("正在检查更新...", "Checking for Updates...", "アップデートを確認しています...");
                 case "step30": return L("稍后启动游戏程序", "Game Program Ready", "まもなくゲームプログラムが起動します");
                 case "waitingGamePrefix": return L("正在等待游戏启动", "Waiting for Game", "ゲーム起動を待機しています");

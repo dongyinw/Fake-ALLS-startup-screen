@@ -8,6 +8,7 @@ namespace AllsBootLauncher
     internal sealed class BootConfig
     {
         public string platformName { get; set; }
+        public string launchMode { get; set; }
         public string displayMode { get; set; }
         public int displayIndex { get; set; }
         public string batPath { get; set; }
@@ -20,7 +21,10 @@ namespace AllsBootLauncher
         public int gameWindowFallbackSeconds { get; set; }
         public int gameStartTimeoutSeconds { get; set; }
         public int initialDelayMs { get; set; }
+        public int step4DelayMs { get; set; }
+        public int step21DelayMs { get; set; }
         public int exitDelayMs { get; set; }
+        public bool hideDirectWindow { get; set; }
         public bool requireBatSuccess { get; set; }
         public bool showUpdateProgress { get; set; }
         public bool trackBitsProgress { get; set; }
@@ -49,6 +53,7 @@ namespace AllsBootLauncher
         public BootConfig()
         {
             platformName = "ALLS HX2";
+            launchMode = "auto";
             displayMode = "auto";
             displayIndex = 0;
             batPath = ".\\startupdate.bat";
@@ -61,7 +66,10 @@ namespace AllsBootLauncher
             gameWindowFallbackSeconds = 15;
             gameStartTimeoutSeconds = 120;
             initialDelayMs = 1200;
+            step4DelayMs = 1500;
+            step21DelayMs = 800;
             exitDelayMs = 1500;
+            hideDirectWindow = true;
             requireBatSuccess = true;
             showUpdateProgress = true;
             trackBitsProgress = true;
@@ -125,6 +133,7 @@ namespace AllsBootLauncher
         internal void Normalize()
         {
             if (string.IsNullOrWhiteSpace(platformName)) platformName = "ALLS HX2";
+            launchMode = NormalizeLaunchMode(launchMode);
             displayMode = NormalizeDisplayMode(displayMode);
             if (displayIndex < 0) displayIndex = 0;
             if (string.IsNullOrWhiteSpace(batPath)) batPath = ".\\startupdate.bat";
@@ -138,6 +147,10 @@ namespace AllsBootLauncher
             if (gameStartTimeoutSeconds > 3600) gameStartTimeoutSeconds = 3600;
             if (initialDelayMs < 0) initialDelayMs = 0;
             if (initialDelayMs > 30000) initialDelayMs = 30000;
+            if (step4DelayMs < 0) step4DelayMs = 0;
+            if (step4DelayMs > 30000) step4DelayMs = 30000;
+            if (step21DelayMs < 0) step21DelayMs = 0;
+            if (step21DelayMs > 30000) step21DelayMs = 30000;
             if (exitDelayMs < 0) exitDelayMs = 0;
             if (exitDelayMs > 60000) exitDelayMs = 60000;
             language = NormalizeLanguage(language);
@@ -159,6 +172,26 @@ namespace AllsBootLauncher
             return "scheduler";
         }
 
+        internal static string NormalizeLaunchMode(string value)
+        {
+            if (string.Equals(value, "direct", StringComparison.OrdinalIgnoreCase)) return "direct";
+            if (string.Equals(value, "updater", StringComparison.OrdinalIgnoreCase)) return "updater";
+            return "auto";
+        }
+
+        internal bool IsDirectModeResolved(string resolvedBatPath)
+        {
+            if (string.Equals(launchMode, "direct", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(launchMode, "updater", StringComparison.OrdinalIgnoreCase)) return false;
+
+            // Auto mode: treat scripts named *update* as updater mode, everything else (e.g. start.bat, test.bat, *.exe) as direct launch mode
+            string fileName = string.Empty;
+            try { fileName = Path.GetFileName(resolvedBatPath ?? batPath ?? string.Empty) ?? string.Empty; }
+            catch { fileName = resolvedBatPath ?? batPath ?? string.Empty; }
+
+            return fileName.IndexOf("update", StringComparison.OrdinalIgnoreCase) < 0;
+        }
+
         internal static string NormalizeDisplayMode(string value)
         {
             if (string.Equals(value, "single", StringComparison.OrdinalIgnoreCase)) return "single";
@@ -173,20 +206,34 @@ namespace AllsBootLauncher
             return "zh-CN";
         }
 
+        internal string[] GetNormalizedGameProcessNames()
+        {
+            var raw = (gameProcessName ?? string.Empty).Trim();
+            if (raw.Length == 0) return new string[0];
+            var parts = raw.Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
+            var list = new System.Collections.Generic.List<string>();
+            foreach (var part in parts)
+            {
+                var name = part.Trim();
+                if (name.Length == 0) continue;
+                try
+                {
+                    name = Path.GetFileNameWithoutExtension(name);
+                }
+                catch
+                {
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        name = name.Substring(0, name.Length - 4);
+                }
+                if (!string.IsNullOrWhiteSpace(name)) list.Add(name);
+            }
+            return list.ToArray();
+        }
+
         internal string GetNormalizedGameProcessName()
         {
-            var name = (gameProcessName ?? string.Empty).Trim();
-            if (name.Length == 0) return string.Empty;
-            try
-            {
-                name = Path.GetFileNameWithoutExtension(name);
-            }
-            catch
-            {
-                if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    name = name.Substring(0, name.Length - 4);
-            }
-            return name;
+            var names = GetNormalizedGameProcessNames();
+            return names.Length > 0 ? names[0] : string.Empty;
         }
 
         internal void Save(string path)
@@ -195,6 +242,7 @@ namespace AllsBootLauncher
             var sb = new StringBuilder();
             sb.AppendLine("{");
             AppendStr(sb, "platformName", platformName, true);
+            AppendStr(sb, "launchMode", launchMode, true);
             AppendStr(sb, "displayMode", displayMode, true);
             AppendInt(sb, "displayIndex", displayIndex, true);
             AppendStr(sb, "batPath", batPath, true);
@@ -207,7 +255,10 @@ namespace AllsBootLauncher
             AppendInt(sb, "gameWindowFallbackSeconds", gameWindowFallbackSeconds, true);
             AppendInt(sb, "gameStartTimeoutSeconds", gameStartTimeoutSeconds, true);
             AppendInt(sb, "initialDelayMs", initialDelayMs, true);
+            AppendInt(sb, "step4DelayMs", step4DelayMs, true);
+            AppendInt(sb, "step21DelayMs", step21DelayMs, true);
             AppendInt(sb, "exitDelayMs", exitDelayMs, true);
+            AppendBool(sb, "hideDirectWindow", hideDirectWindow, true);
             AppendBool(sb, "requireBatSuccess", requireBatSuccess, true);
             AppendBool(sb, "showUpdateProgress", showUpdateProgress, true);
             AppendBool(sb, "trackBitsProgress", trackBitsProgress, true);

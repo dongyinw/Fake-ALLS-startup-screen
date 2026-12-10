@@ -13,12 +13,11 @@ UI styling and boot flow are inspired by [Songyuhao114514/ALLS-Boot-Simulator](h
   - Clean `#FFFFFF` background, ALLS network logo (`resources/logo.png`), and animated loading GIF (`resources/logomode_load.gif`).
   - Staged boot progression (`STEP 1` -> `STEP 4` -> `STEP 21` -> `STEP 30`) and pulsing red-orange `ERROR 0010` error display.
   - Built-in **`F2` System Menu** (`Open-Settings.bat`) for live configuration, **one-click logon autostart toggle**, and optional **Cabinet/Handheld Mode** (Task Scheduler / hide taskbar & desktop icons / custom Winlogon Shell / EmbeddedLogon, with automatic registry backup and standalone `restore-cabinet-mode.cmd` recovery script).
-- **Real-Time `startupdate.bat` Progress in `StatusText.Text`**:
-  - Place `ALLSBoot.exe`, `config.json`, and `resources/` directly in your game root (e.g., `D:\SDEZ170\`) to run `.\startupdate.bat` automatically.
-  - Streams stdout/stderr with automatic GBK (CP936) / UTF-8 detection and prints live update, download, extraction, and deployment progress directly into `StatusText.Text`.
-  - Tracks live Windows **BITS** (`Start-BitsTransfer`) download progress (percentage, MB transferred/total, and MB/s speed) via COM interop.
-- **Game Process & Window Readiness Detection (`sinmai.exe`)**:
-  - Whether updates were applied or skipped, the boot screen stays up until `sinmai.exe` is confirmed running and its main window is ready, then exits cleanly after `exitDelayMs`.
+- **Dual Launch Modes — Updater (`startupdate.bat`) & Direct (`start.bat` / `test.bat` / `.exe`)**:
+  - `launchMode: "auto"` (default): Automatically uses **Updater Mode** for scripts containing `update` (e.g. `startupdate.bat`, streaming live stdout & Windows BITS download progress into `StatusText.Text`), and **Direct Mode** for plain game launchers (e.g. ONGEKI `start.bat`, CHUNITHM `start.bat`, maimai `test.bat`).
+  - **Direct Mode (`--direct` / `Start-DirectMode.bat` / `config.direct.example.json`)**: Plays staged ALLS boot steps (`STEP 1` -> `STEP 4` -> `STEP 21` -> `STEP 30`) and launches `start.bat` via `UseShellExecute=true` without pipe redirection so `inject`/`mu3hook`/`amdaemon`/`pause` run natively without pipe buffering or broken pipes.
+- **Multi-Game Process & Window Readiness Detection**:
+  - Supports comma-separated process names (default `sinmai.exe,mu3.exe,chusanApp.exe` for maimai, ONGEKI, and CHUNITHM) plus optional `gameWindowTitle` matching (e.g. `Otoge`) and smart window-title fallback. The boot screen stays up until the game process and window are ready, then exits cleanly after `exitDelayMs`.
 - **Single-Screen / Dual-Screen / Auto Display Modes**:
   - `auto` (default): Automatically selects `dual` when 2+ screens or a 2160×1920 combined dual-portrait display is detected, otherwise `single`.
   - `single`: Centered single-screen mode (`Start-SingleScreen.bat` / `ALLSBoot.exe --mode single`), with monitor switching in the `F2` menu.

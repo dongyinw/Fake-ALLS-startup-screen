@@ -29,6 +29,7 @@ namespace AllsBootLauncher
             string exeDir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
             string configPath = Path.Combine(exeDir, "config.json");
             string modeOverride = null;
+            string launchModeOverride = null;
             bool openMenuOnStart = false;
             string elevatedAction = null;
             string resultFile = null;
@@ -71,6 +72,14 @@ namespace AllsBootLauncher
                 {
                     modeOverride = "auto";
                 }
+                else if (string.Equals(arg, "--direct", StringComparison.OrdinalIgnoreCase))
+                {
+                    launchModeOverride = "direct";
+                }
+                else if (string.Equals(arg, "--updater", StringComparison.OrdinalIgnoreCase))
+                {
+                    launchModeOverride = "updater";
+                }
                 else if (string.Equals(arg, "--menu", StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(arg, "--settings", StringComparison.OrdinalIgnoreCase))
                 {
@@ -110,7 +119,7 @@ namespace AllsBootLauncher
                 try
                 {
                     var app = new App();
-                    var window = new AllsBootWindow(configPath, modeOverride, openMenuOnStart);
+                    var window = new AllsBootWindow(configPath, modeOverride, launchModeOverride, openMenuOnStart);
                     app.Run(window);
                     return 0;
                 }
