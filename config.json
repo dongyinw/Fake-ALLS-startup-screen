@@ -28,5 +28,12 @@
   "allowEscExit": true,
   "allowAltF4": false,
   "showHint": false,
-  "logDirectory": ".\\logs"
+  "logDirectory": ".\\logs",
+  "cabinetMode": "scheduler",
+  "cabinetUseTaskScheduler": false,
+  "cabinetHideTaskbar": false,
+  "cabinetHideDesktopIcons": false,
+  "cabinetModifyShell": false,
+  "cabinetHideAutoLogonUI": false,
+  "cabinetBrandingNeutral": false
 }

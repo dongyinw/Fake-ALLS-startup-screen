@@ -8,7 +8,7 @@
 2. **仿真 ALLS 启动界面**：
    - 纯白背景 `#FFFFFF` + 真实 ALLS 网络拓扑 Logo (`resources\logo.png`) + 原版动态加载动画 (`resources\logomode_load.gif`)。
    - 标准 `STEP 1` → `STEP 4` → `STEP 21` → `STEP 30` 阶段切换，异常时显示红橙呼吸闪烁 `ERROR 0010`。
-   - 内置 **`F2` 系统菜单**，可直接在界面内修改模式、缩放、偏移、脚本路径与进程检测并保存到 `config.json`。
+   - 内置 **`F2` 系统菜单**，可直接在界面内修改模式、缩放、偏移、脚本路径与进程检测，并支持**一键开启/关闭开机自启**及**机台模式设置**（隐藏任务栏、隐藏桌面图标、替换默认 Shell、EmbeddedLogon 登录界面隐藏），修改前自动备份并生成独立恢复脚本 `restore-cabinet-mode.cmd`。
 3. **同目录 `startupdate.bat` 状态监测 & 实时更新进度**：
    - 将 `ALLSBoot.exe`、`config.json`、`resources\` 直接放入游戏根目录（例如 `D:\SDEZ170\`），默认启动同目录下的 `.\startupdate.bat`。
    - 实时捕获 `startupdate.bat` / `UPDATE.ps1` 的标准输出（自动兼容 GBK/CP936 与 UTF-8，无中文乱码），将连接、重连、更新包、下载、解压、部署、推送等进度实时打印到 **`StatusText.Text`**。

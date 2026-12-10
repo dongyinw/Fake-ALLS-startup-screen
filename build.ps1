@@ -41,6 +41,7 @@ Write-Host "正在编译 ALLSBoot.exe ..." -ForegroundColor Cyan
     "$root\src\BootConfig.cs" `
     "$root\src\BitsMonitor.cs" `
     "$root\src\UpdateStatusParser.cs" `
+    "$root\src\CabinetModeManager.cs" `
     "$root\src\AllsBootWindow.cs"
 
 if ($LASTEXITCODE -ne 0) {

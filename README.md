@@ -12,7 +12,7 @@ UI styling and boot flow are inspired by [Songyuhao114514/ALLS-Boot-Simulator](h
 - **Authentic ALLS Boot UI**:
   - Clean `#FFFFFF` background, ALLS network logo (`resources/logo.png`), and animated loading GIF (`resources/logomode_load.gif`).
   - Staged boot progression (`STEP 1` -> `STEP 4` -> `STEP 21` -> `STEP 30`) and pulsing red-orange `ERROR 0010` error display.
-  - Built-in **`F2` System Menu** (`Open-Settings.bat`) for live configuration without manually editing JSON.
+  - Built-in **`F2` System Menu** (`Open-Settings.bat`) for live configuration, **one-click logon autostart toggle**, and optional **Cabinet/Handheld Mode** (Task Scheduler / hide taskbar & desktop icons / custom Winlogon Shell / EmbeddedLogon, with automatic registry backup and standalone `restore-cabinet-mode.cmd` recovery script).
 - **Real-Time `startupdate.bat` Progress in `StatusText.Text`**:
   - Place `ALLSBoot.exe`, `config.json`, and `resources/` directly in your game root (e.g., `D:\SDEZ170\`) to run `.\startupdate.bat` automatically.
   - Streams stdout/stderr with automatic GBK (CP936) / UTF-8 detection and prints live update, download, extraction, and deployment progress directly into `StatusText.Text`.

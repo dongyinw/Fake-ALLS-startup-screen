@@ -4,3 +4,5 @@ logs/
 bin/
 obj/
 .vs/
+cabinet-mode-backup.json
+restore-cabinet-mode.cmd

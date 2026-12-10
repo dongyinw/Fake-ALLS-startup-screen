@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -99,6 +101,8 @@ namespace AllsBootLauncher
         private CheckBox chkWaitGame;
         private CheckBox chkWaitWindow;
         private CheckBox chkShowProgress;
+        private Button btnToggleAutostart;
+        private Button btnCabinetMode;
         private TextBlock tbMenuStatus;
 
         // Animation & timers
@@ -642,6 +646,10 @@ namespace AllsBootLauncher
         private void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
             ApplyWindowBounds();
+            if (!openMenuOnStart)
+            {
+                CabinetModeManager.ApplySessionDesktopHiding(config);
+            }
             Activate();
             Focus();
 
@@ -1511,6 +1519,26 @@ namespace AllsBootLauncher
             switchDisplayBtn.Click += delegate { SwitchSingleDisplay(); };
             formStack.Children.Add(switchDisplayBtn);
 
+            formStack.Children.Add(new TextBlock
+            {
+                Text = "开机自启动与机台模式 (Autostart / Cabinet Mode)",
+                FontSize = 12,
+                Foreground = FreezeBrush("#8EA4B4"),
+                Margin = new Thickness(0, 10, 0, 4)
+            });
+            var autostartGrid = new UniformGrid { Columns = 2 };
+            btnToggleAutostart = MakeMenuButton("开机自启：检测中...", "#2B6B46");
+            btnToggleAutostart.Margin = new Thickness(0, 0, 4, 0);
+            btnToggleAutostart.Click += delegate { ToggleAutostartFromMenu(); };
+
+            btnCabinetMode = MakeMenuButton("机台模式设置 (隐藏任务栏/桌面/Shell)...", "#30383E");
+            btnCabinetMode.Margin = new Thickness(4, 0, 0, 0);
+            btnCabinetMode.Click += delegate { OpenCabinetModeDialog(); };
+
+            autostartGrid.Children.Add(btnToggleAutostart);
+            autostartGrid.Children.Add(btnCabinetMode);
+            formStack.Children.Add(autostartGrid);
+
             AddMenuRow(formStack, "界面语言 (language)", cbLanguage);
 
             var scaleGrid = new UniformGrid { Columns = 2 };
@@ -1605,6 +1633,7 @@ namespace AllsBootLauncher
             chkWaitGame.IsChecked = config.waitForGameProcess;
             chkWaitWindow.IsChecked = config.waitForGameWindow;
             chkShowProgress.IsChecked = config.showUpdateProgress;
+            RefreshAutostartButtonState();
 
             Cursor = Cursors.Arrow;
             menuOverlay.Visibility = Visibility.Visible;
@@ -1673,6 +1702,401 @@ namespace AllsBootLauncher
             ResolveAndApplyDisplayMode(true);
             tbMenuStatus.Text = "已切换单屏模式到显示器 #" + (config.displayIndex + 1);
             Activate();
+        }
+
+        // ============================================================
+        // One-Click Autostart & Cabinet/Handheld Mode Dialog
+        // ============================================================
+        private void RefreshAutostartButtonState()
+        {
+            if (btnToggleAutostart == null) return;
+            bool installed = CabinetModeManager.IsAutostartTaskInstalled();
+            if (installed)
+            {
+                btnToggleAutostart.Content = "开机自启：已开启 (点击关闭)";
+                btnToggleAutostart.Background = FreezeBrush("#2B6B46");
+            }
+            else
+            {
+                btnToggleAutostart.Content = "开机自启：未开启 (点击开启)";
+                btnToggleAutostart.Background = FreezeBrush("#30383E");
+            }
+        }
+
+        private void ToggleAutostartFromMenu()
+        {
+            SaveMenuToConfig();
+            bool currentlyInstalled = CabinetModeManager.IsAutostartTaskInstalled();
+            bool targetEnable = !currentlyInstalled;
+            string exePath = Assembly.GetExecutingAssembly().Location;
+
+            CabinetModeManager.CabinetModeResult res;
+            if (CabinetModeManager.IsAdministrator())
+            {
+                res = CabinetModeManager.ToggleQuickAutostart(targetEnable, exePath);
+            }
+            else
+            {
+                string flag = targetEnable ? "--elevated-autostart-on" : "--elevated-autostart-off";
+                res = ExecuteElevatedHelper(flag);
+            }
+
+            if (res.Success)
+            {
+                config.cabinetUseTaskScheduler = targetEnable;
+                config.Save(configPath);
+            }
+
+            RefreshAutostartButtonState();
+            tbMenuStatus.Text = res.Message;
+            WriteLog("Autostart toggle (" + (targetEnable ? "ON" : "OFF") + "): " + res.Message, res.Success ? "INFO" : "WARN");
+            if (!res.Success)
+            {
+                MessageBox.Show(this, res.Message, "开机自启动设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void OpenCabinetModeDialog()
+        {
+            SaveMenuToConfig();
+            var confirm = MessageBox.Show(
+                this,
+                "机台模式可以一键配置任务计划自启、隐藏任务栏/桌面图标、隐藏登录界面或替换用户 Shell。\n\n" +
+                "• 首次应用前会自动备份原有注册表和计划任务，并生成独立恢复脚本 restore-cabinet-mode.cmd。\n" +
+                "• 若启用了“替换默认 Shell”且移动或删除了 ALLSBoot.exe，可能导致无法进入普通桌面，请保留恢复脚本。\n\n" +
+                "是否继续打开机台模式设置？",
+                "机台模式安全提示",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning);
+
+            if (confirm != MessageBoxResult.OK) return;
+            ShowCabinetModeDialog();
+        }
+
+        private void ShowCabinetModeDialog()
+        {
+            var dlg = new Window
+            {
+                Title = "机台 / 手台模式设置",
+                Width = 680,
+                Height = 640,
+                MinWidth = 520,
+                MinHeight = 480,
+                Owner = this,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.CanResize,
+                ShowInTaskbar = false,
+                Topmost = true,
+                Background = FreezeBrush("#F21E252A"),
+                FontFamily = new FontFamily("Yu Gothic, Microsoft YaHei UI, Segoe UI")
+            };
+
+            var root = new Grid { Margin = new Thickness(24) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var header = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            header.Children.Add(new TextBlock
+            {
+                Text = "机台 / 手台模式设置",
+                FontSize = 21,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = FreezeBrush("#EAF2F7")
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = "选择预设后仍可逐项微调。应用前会自动备份原设置并生成独立恢复脚本 restore-cabinet-mode.cmd。",
+                FontSize = 12,
+                Foreground = FreezeBrush("#B7C5CE"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 0)
+            });
+            Grid.SetRow(header, 0);
+            root.Children.Add(header);
+
+            var stack = new StackPanel();
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = stack
+            };
+            Grid.SetRow(scroll, 1);
+            root.Children.Add(scroll);
+
+            ComboBox cbPreset;
+            AddMenuRow(stack, "启动模式预设 (Preset)", CreatePresetCombo(out cbPreset));
+
+            var exeInfo = new TextBlock
+            {
+                Text = "当前主程序路径：" + Assembly.GetExecutingAssembly().Location,
+                FontSize = 11,
+                Foreground = FreezeBrush("#8EA4B4"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 6)
+            };
+            stack.Children.Add(exeInfo);
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "自定义集成选项 (勾选后点击“应用设置”生效)",
+                FontSize = 12,
+                Foreground = FreezeBrush("#8EA4B4"),
+                Margin = new Thickness(0, 6, 0, 4)
+            });
+
+            var chkScheduler = MakeCabinetCheck("使用任务计划程序开机自启动 (ALLS Boot Launcher)", config.cabinetUseTaskScheduler,
+                "创建最高权限 ONLOGON 任务计划，登录后自动启动 ALLSBoot.exe");
+            var chkTaskbar = MakeCabinetCheck("隐藏任务栏 (立即隐藏 + Explorer 策略)", config.cabinetHideTaskbar,
+                "隐藏 Shell_TrayWnd 并设置 HKCU\\...\\Policies\\Explorer\\NoTrayItemsDisplay=1");
+            var chkDesktop = MakeCabinetCheck("隐藏桌面图标 (立即隐藏 + Explorer 策略)", config.cabinetHideDesktopIcons,
+                "隐藏桌面图标并设置 HKCU\\...\\Policies\\Explorer\\NoDesktop=1");
+            var chkShell = MakeCabinetCheck("将 ALLSBoot.exe 设为当前用户默认 Shell (高级)", config.cabinetModifyShell,
+                "写入 HKCU\\...\\Winlogon\\Shell，开机跳过 Explorer 直接进入 ALLS 画面");
+            var chkAutoLogon = MakeCabinetCheck("隐藏 Windows 自动登录界面 (仅支持 EmbeddedLogon 的系统)", config.cabinetHideAutoLogonUI,
+                "设置 HKLM\\...\\EmbeddedLogon\\HideAutoLogonUI=1（不支持的系统自动跳过）");
+            var chkBranding = MakeCabinetCheck("隐藏登录界面右下角元素 (仅支持 EmbeddedLogon 的系统)", config.cabinetBrandingNeutral,
+                "设置 HKLM\\...\\EmbeddedLogon\\BrandingNeutral=63（不支持的系统自动跳过）");
+
+            stack.Children.Add(chkScheduler);
+            stack.Children.Add(chkTaskbar);
+            stack.Children.Add(chkDesktop);
+            stack.Children.Add(chkShell);
+            stack.Children.Add(chkAutoLogon);
+            stack.Children.Add(chkBranding);
+
+            bool presetReady = false;
+            cbPreset.SelectionChanged += delegate
+            {
+                if (!presetReady) return;
+                string mode = GetComboTag(cbPreset, "scheduler");
+                if (mode == "shell")
+                {
+                    chkScheduler.IsChecked = false;
+                    chkTaskbar.IsChecked = false;
+                    chkDesktop.IsChecked = false;
+                    chkShell.IsChecked = true;
+                }
+                else if (mode == "hidden")
+                {
+                    chkScheduler.IsChecked = true;
+                    chkTaskbar.IsChecked = true;
+                    chkDesktop.IsChecked = true;
+                    chkShell.IsChecked = false;
+                }
+                else
+                {
+                    chkScheduler.IsChecked = true;
+                    chkTaskbar.IsChecked = false;
+                    chkDesktop.IsChecked = false;
+                    chkShell.IsChecked = false;
+                }
+            };
+            SelectComboTag(cbPreset, config.cabinetMode);
+            presetReady = true;
+
+            var actions = new UniformGrid { Columns = 4, Margin = new Thickness(0, 14, 0, 0) };
+            var btnApply = MakeMenuButton("应用设置", "#006CB7");
+            var btnRestore = MakeMenuButton("恢复默认设置", "#2B6B46");
+            var btnExplorer = MakeMenuButton("拉起桌面", "#46515A");
+            var btnCancel = MakeMenuButton("取消", "#30383E");
+            btnCancel.IsCancel = true;
+
+            actions.Children.Add(btnApply);
+            actions.Children.Add(btnRestore);
+            actions.Children.Add(btnExplorer);
+            actions.Children.Add(btnCancel);
+            Grid.SetRow(actions, 2);
+            root.Children.Add(actions);
+
+            dlg.Content = root;
+
+            btnExplorer.Click += delegate
+            {
+                CabinetModeManager.LaunchExplorerDesktop();
+                tbMenuStatus.Text = "已恢复显示任务栏/桌面并检查 explorer.exe。";
+            };
+
+            btnApply.Click += delegate
+            {
+                config.cabinetMode = GetComboTag(cbPreset, "scheduler");
+                config.cabinetUseTaskScheduler = chkScheduler.IsChecked == true;
+                config.cabinetHideTaskbar = chkTaskbar.IsChecked == true;
+                config.cabinetHideDesktopIcons = chkDesktop.IsChecked == true;
+                config.cabinetModifyShell = chkShell.IsChecked == true;
+                config.cabinetHideAutoLogonUI = chkAutoLogon.IsChecked == true;
+                config.cabinetBrandingNeutral = chkBranding.IsChecked == true;
+                config.Save(configPath);
+
+                string exePath = Assembly.GetExecutingAssembly().Location;
+                CabinetModeManager.CabinetModeResult res;
+                if (CabinetModeManager.IsAdministrator() || !CabinetModeManager.NeedsElevationForApply(config))
+                {
+                    res = CabinetModeManager.Apply(config, baseDir, exePath);
+                }
+                else
+                {
+                    res = ExecuteElevatedHelper("--elevated-cabinet-apply");
+                    // Also apply immediate session taskbar/desktop hiding in current interactive session
+                    if (res.Success) CabinetModeManager.ApplySessionDesktopHiding(config);
+                }
+
+                RefreshAutostartButtonState();
+                ShowCabinetResult(dlg, res);
+                if (res.Success) dlg.Close();
+            };
+
+            btnRestore.Click += delegate
+            {
+                CabinetModeManager.CabinetModeResult res;
+                if (CabinetModeManager.IsAdministrator())
+                {
+                    res = CabinetModeManager.Restore(baseDir);
+                }
+                else
+                {
+                    res = ExecuteElevatedHelper("--elevated-cabinet-restore");
+                    CabinetModeManager.RestoreTaskbarAndDesktop();
+                }
+
+                if (res.Success)
+                {
+                    config.cabinetUseTaskScheduler = false;
+                    config.cabinetHideTaskbar = false;
+                    config.cabinetHideDesktopIcons = false;
+                    config.cabinetModifyShell = false;
+                    config.cabinetHideAutoLogonUI = false;
+                    config.cabinetBrandingNeutral = false;
+                    config.Save(configPath);
+                }
+
+                RefreshAutostartButtonState();
+                ShowCabinetResult(dlg, res);
+                if (res.Success) dlg.Close();
+            };
+
+            dlg.ShowDialog();
+        }
+
+        private ComboBox CreatePresetCombo(out ComboBox combo)
+        {
+            combo = MakeCombo();
+            combo.Items.Add(new ComboBoxItem { Tag = "scheduler", Content = "任务计划程序模式（推荐：仅开启开机自启，最安全）" });
+            combo.Items.Add(new ComboBoxItem { Tag = "hidden", Content = "隐藏桌面模式（开机自启 + 隐藏任务栏与桌面图标）" });
+            combo.Items.Add(new ComboBoxItem { Tag = "shell", Content = "Shell 替换模式（高级：开机跳过桌面直接进入 ALLS）" });
+            return combo;
+        }
+
+        private static CheckBox MakeCabinetCheck(string text, bool isChecked, string tooltip)
+        {
+            return new CheckBox
+            {
+                Content = text,
+                IsChecked = isChecked,
+                Foreground = FreezeBrush("#D6E0E6"),
+                FontSize = 13,
+                Margin = new Thickness(0, 8, 0, 2),
+                ToolTip = tooltip
+            };
+        }
+
+        private CabinetModeManager.CabinetModeResult ExecuteElevatedHelper(string actionFlag)
+        {
+            string exePath = Assembly.GetExecutingAssembly().Location;
+            string resultFile = Path.Combine(Path.GetTempPath(), "alls-elevated-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                string args = actionFlag + " --config \"" + configPath + "\" --result \"" + resultFile + "\"";
+                int exitCode;
+                bool started = CabinetModeManager.RunElevatedSelf(exePath, args, out exitCode);
+                if (!started)
+                {
+                    return new CabinetModeManager.CabinetModeResult
+                    {
+                        Success = false,
+                        Message = "已取消管理员提权（UAC），操作未执行。"
+                    };
+                }
+
+                if (File.Exists(resultFile))
+                {
+                    string json = File.ReadAllText(resultFile, Encoding.UTF8);
+                    var parsed = new JavaScriptSerializer().Deserialize<CabinetModeManager.CabinetModeResult>(json);
+                    if (parsed != null) return parsed;
+                }
+
+                return new CabinetModeManager.CabinetModeResult
+                {
+                    Success = exitCode == 0,
+                    Message = exitCode == 0 ? "操作已完成。" : ("提权执行失败，退出码：" + exitCode)
+                };
+            }
+            catch (Exception ex)
+            {
+                return new CabinetModeManager.CabinetModeResult
+                {
+                    Success = false,
+                    Message = "提权执行异常：" + ex.Message
+                };
+            }
+            finally
+            {
+                try { if (File.Exists(resultFile)) File.Delete(resultFile); } catch { }
+            }
+        }
+
+        private void ShowCabinetResult(Window owner, CabinetModeManager.CabinetModeResult res)
+        {
+            if (res == null) return;
+            string details = res.Message ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(res.Warning))
+            {
+                details += (string.IsNullOrWhiteSpace(details) ? string.Empty : "\n\n") + "提示：" + res.Warning;
+            }
+            tbMenuStatus.Text = details;
+            WriteLog("CabinetMode result (Success=" + res.Success + "): " + details, res.Success ? "INFO" : "WARN");
+
+            if (!res.Success)
+            {
+                MessageBox.Show(owner ?? this, details, "机台模式设置", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(res.Warning))
+            {
+                MessageBox.Show(owner ?? this, details, "机台模式提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+
+            if (!res.RequiresRestart)
+            {
+                MessageBox.Show(owner ?? this, details, "机台模式设置", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var restart = MessageBox.Show(
+                owner ?? this,
+                details + "\n\n是否立即重启 Windows 以使 Shell、任务栏或登录界面设置完全生效？\n选择“否”则仅保存设置，稍后自行重启。",
+                "机台模式设置完成",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (restart == MessageBoxResult.Yes)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 0")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(owner ?? this, "无法重启计算机：" + ex.Message, "机台模式设置",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
         }
 
         // ============================================================

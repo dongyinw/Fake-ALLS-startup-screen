@@ -38,6 +38,13 @@ namespace AllsBootLauncher
         public bool allowAltF4 { get; set; }
         public bool showHint { get; set; }
         public string logDirectory { get; set; }
+        public string cabinetMode { get; set; }
+        public bool cabinetUseTaskScheduler { get; set; }
+        public bool cabinetHideTaskbar { get; set; }
+        public bool cabinetHideDesktopIcons { get; set; }
+        public bool cabinetModifyShell { get; set; }
+        public bool cabinetHideAutoLogonUI { get; set; }
+        public bool cabinetBrandingNeutral { get; set; }
 
         public BootConfig()
         {
@@ -72,6 +79,13 @@ namespace AllsBootLauncher
             allowAltF4 = false;
             showHint = false;
             logDirectory = ".\\logs";
+            cabinetMode = "scheduler";
+            cabinetUseTaskScheduler = false;
+            cabinetHideTaskbar = false;
+            cabinetHideDesktopIcons = false;
+            cabinetModifyShell = false;
+            cabinetHideAutoLogonUI = false;
+            cabinetBrandingNeutral = false;
         }
 
         internal static BootConfig Load(string path, out bool createdDefault)
@@ -134,7 +148,15 @@ namespace AllsBootLauncher
             if (string.IsNullOrWhiteSpace(logoPath)) logoPath = ".\\resources\\logo.png";
             if (string.IsNullOrWhiteSpace(spinnerPath)) spinnerPath = ".\\resources\\logomode_load.gif";
             if (string.IsNullOrWhiteSpace(logDirectory)) logDirectory = ".\\logs";
+            cabinetMode = NormalizeCabinetMode(cabinetMode);
             contentOffsetY = null;
+        }
+
+        internal static string NormalizeCabinetMode(string value)
+        {
+            if (string.Equals(value, "shell", StringComparison.OrdinalIgnoreCase)) return "shell";
+            if (string.Equals(value, "hidden", StringComparison.OrdinalIgnoreCase)) return "hidden";
+            return "scheduler";
         }
 
         internal static string NormalizeDisplayMode(string value)
@@ -201,7 +223,14 @@ namespace AllsBootLauncher
             AppendBool(sb, "allowEscExit", allowEscExit, true);
             AppendBool(sb, "allowAltF4", allowAltF4, true);
             AppendBool(sb, "showHint", showHint, true);
-            AppendStr(sb, "logDirectory", logDirectory, false);
+            AppendStr(sb, "logDirectory", logDirectory, true);
+            AppendStr(sb, "cabinetMode", cabinetMode, true);
+            AppendBool(sb, "cabinetUseTaskScheduler", cabinetUseTaskScheduler, true);
+            AppendBool(sb, "cabinetHideTaskbar", cabinetHideTaskbar, true);
+            AppendBool(sb, "cabinetHideDesktopIcons", cabinetHideDesktopIcons, true);
+            AppendBool(sb, "cabinetModifyShell", cabinetModifyShell, true);
+            AppendBool(sb, "cabinetHideAutoLogonUI", cabinetHideAutoLogonUI, true);
+            AppendBool(sb, "cabinetBrandingNeutral", cabinetBrandingNeutral, false);
             sb.AppendLine("}");
 
             var dir = Path.GetDirectoryName(path);

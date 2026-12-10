@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows;
 
 namespace AllsBootLauncher
@@ -24,10 +25,13 @@ namespace AllsBootLauncher
             }
             catch { }
 
-            string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? Environment.CurrentDirectory;
+            string exePath = Assembly.GetExecutingAssembly().Location;
+            string exeDir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
             string configPath = Path.Combine(exeDir, "config.json");
             string modeOverride = null;
             bool openMenuOnStart = false;
+            string elevatedAction = null;
+            string resultFile = null;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -43,6 +47,17 @@ namespace AllsBootLauncher
                           string.Equals(arg, "-m", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length)
                 {
                     modeOverride = args[++i];
+                }
+                else if (string.Equals(arg, "--result", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    resultFile = args[++i];
+                }
+                else if (string.Equals(arg, "--elevated-autostart-on", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(arg, "--elevated-autostart-off", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(arg, "--elevated-cabinet-apply", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(arg, "--elevated-cabinet-restore", StringComparison.OrdinalIgnoreCase))
+                {
+                    elevatedAction = arg.ToLowerInvariant();
                 }
                 else if (string.Equals(arg, "--single", StringComparison.OrdinalIgnoreCase))
                 {
@@ -61,6 +76,11 @@ namespace AllsBootLauncher
                 {
                     openMenuOnStart = true;
                 }
+                else if (string.Equals(arg, "--autostart", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(arg, "--shell", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Recognized launch flags used by Task Scheduler / Winlogon Shell
+                }
                 else if (!arg.StartsWith("-", StringComparison.Ordinal) && arg.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 {
                     configPath = arg;
@@ -70,6 +90,12 @@ namespace AllsBootLauncher
             if (!Path.IsPathRooted(configPath))
             {
                 configPath = Path.GetFullPath(Path.Combine(exeDir, configPath));
+            }
+
+            // Headless elevated system-settings helper mode (bypasses single-instance mutex)
+            if (!string.IsNullOrEmpty(elevatedAction))
+            {
+                return HandleElevatedAction(elevatedAction, configPath, exePath, resultFile);
             }
 
             string mutexName = "Global\\ALLSBootLauncher_" + ComputeShortHash(configPath.ToLowerInvariant());
@@ -106,6 +132,50 @@ namespace AllsBootLauncher
                     return 1;
                 }
             }
+        }
+
+        private static int HandleElevatedAction(string action, string configPath, string exePath, string resultFile)
+        {
+            string baseDir = Path.GetDirectoryName(configPath) ?? Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
+            CabinetModeManager.CabinetModeResult res;
+            try
+            {
+                bool created;
+                var cfg = BootConfig.Load(configPath, out created);
+                if (action == "--elevated-autostart-on")
+                {
+                    res = CabinetModeManager.ToggleQuickAutostart(true, exePath);
+                }
+                else if (action == "--elevated-autostart-off")
+                {
+                    res = CabinetModeManager.ToggleQuickAutostart(false, exePath);
+                }
+                else if (action == "--elevated-cabinet-apply")
+                {
+                    res = CabinetModeManager.Apply(cfg, baseDir, exePath);
+                }
+                else
+                {
+                    res = CabinetModeManager.Restore(baseDir);
+                }
+            }
+            catch (Exception ex)
+            {
+                res = new CabinetModeManager.CabinetModeResult();
+                res.Message = "操作失败：" + ex.Message;
+            }
+
+            if (!string.IsNullOrWhiteSpace(resultFile))
+            {
+                try
+                {
+                    var payload = new JavaScriptSerializer().Serialize(res);
+                    File.WriteAllText(resultFile, payload, new UTF8Encoding(false));
+                }
+                catch { }
+            }
+
+            return res.Success ? 0 : 1;
         }
 
         private static string ComputeShortHash(string text)
