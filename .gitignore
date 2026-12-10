@@ -1,0 +1,6 @@
+logs/
+*.log
+*.tmp
+bin/
+obj/
+.vs/

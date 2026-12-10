@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-start "" "%SystemRoot%\System32\wscript.exe" "%~dp0Start-ALLSBoot.vbs"
+start "" "%~dp0ALLSBoot.exe"
 exit /b 0
